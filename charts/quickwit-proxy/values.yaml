@@ -20,6 +20,11 @@ fullnameOverride: ""
 # --- application config (maps to QWPROXY_* env) ---
 proxy:
   listenAddr: ":9000"
+  # Optional sub-path to serve under, e.g. "/logs", when qwproxy shares a host or
+  # load balancer that routes by path but cannot rewrite it (an AWS ALB, say).
+  # Requests under the prefix have it stripped; unprefixed requests (probes,
+  # port-forwards) still work. Point the CLI at <host>/logs. Empty = root only.
+  pathPrefix: ""
   # REQUIRED: in-cluster Quickwit searcher REST URL, e.g.
   # http://quickwit-system-searcher.quickwit-system.svc:7280
   upstream: ""

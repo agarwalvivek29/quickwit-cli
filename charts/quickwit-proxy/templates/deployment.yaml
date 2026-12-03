@@ -43,6 +43,10 @@ spec:
           env:
             - name: QWPROXY_LISTEN_ADDR
               value: {{ .Values.proxy.listenAddr | quote }}
+            {{- with .Values.proxy.pathPrefix }}
+            - name: QWPROXY_PATH_PREFIX
+              value: {{ . | quote }}
+            {{- end }}
             - name: QWPROXY_UPSTREAM
               value: {{ required "proxy.upstream is required" .Values.proxy.upstream | quote }}
             - name: QWPROXY_OIDC_ISSUER
