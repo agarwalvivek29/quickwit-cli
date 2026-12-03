@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-04
+
+### Added
+- **qwproxy: serve under a sub-path (`QWPROXY_PATH_PREFIX`).** Lets the proxy share a host or load balancer that routes by path but can't rewrite it (an AWS ALB, for example), instead of needing its own hostname or port. With `QWPROXY_PATH_PREFIX=/logs`, a request for `/logs/api/v1/...` is handled as `/api/v1/...`; unprefixed requests (kubelet and load-balancer probes of `/health`, port-forwards) keep working. Point the CLI context's `endpoint` at the prefixed URL, e.g. `https://host/logs` (the CLI already appends API paths to the endpoint, including `/health` for `qw upgrade`). Helm: `proxy.pathPrefix`. Empty (default) changes nothing.
+
 ## [0.7.1] - 2026-11-02
 
 ### Fixed

@@ -50,7 +50,8 @@ func run(log *slog.Logger) error {
 	log.Info("starting qwproxy",
 		"version", version, "commit", commit, "date", date,
 		"listen", cfg.listenAddr, "upstream", cfg.upstream, "issuer", cfg.oidcIssuer,
-		"audiences", cfg.expectedAudiences(), "audit_max_conns", cfg.auditMaxConns)
+		"audiences", cfg.expectedAudiences(), "audit_max_conns", cfg.auditMaxConns,
+		"path_prefix", cfg.pathPrefix)
 	if len(cfg.expectedAudiences()) == 0 {
 		log.Warn("QWPROXY_INSECURE_SKIP_AUDIENCE is set: accepting ANY token the issuer signs " +
 			"(any app, any env, any user in the org) — never use this in production")
@@ -178,7 +179,7 @@ func run(log *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              cfg.listenAddr,
-		Handler:           mux,
+		Handler:           stripPathPrefix(cfg.pathPrefix, mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -261,7 +262,11 @@ type config struct {
 	insecureSkipAudience bool
 	oidcDiscoveryURL     string
 	oidcJWKSURL          string
-	auditDSN             string
+	// pathPrefix, when set (e.g. "/logs"), lets qwproxy sit under a sub-path of a
+	// shared host/load balancer that cannot rewrite paths: requests under the
+	// prefix have it stripped before routing; other requests route unchanged.
+	pathPrefix string
+	auditDSN   string
 	// apiKeyDSN is the Postgres DSN for the API-key store; empty falls back to
 	// auditDSN (they normally share one database). Empty overall disables keys.
 	apiKeyDSN        string
@@ -346,6 +351,7 @@ func loadConfig() config {
 		insecureSkipAudience: envBool("QWPROXY_INSECURE_SKIP_AUDIENCE", false),
 		oidcDiscoveryURL:     env("QWPROXY_OIDC_DISCOVERY_URL", ""),
 		oidcJWKSURL:          env("QWPROXY_OIDC_JWKS_URL", ""),
+		pathPrefix:           normalizePathPrefix(env("QWPROXY_PATH_PREFIX", "")),
 		auditDSN:             env("QWPROXY_AUDIT_DSN", ""),
 		apiKeyDSN:            env("QWPROXY_APIKEY_DSN", ""),
 		apikeyMaxTTLDays:     envInt("QWPROXY_APIKEY_MAX_TTL_DAYS", 30),
@@ -363,6 +369,58 @@ func loadConfig() config {
 		auditConnMaxIdleMS:     envInt("QWPROXY_AUDIT_CONN_MAX_IDLE_MS", 300000),
 		auditHealthcheckMS:     envInt("QWPROXY_AUDIT_HEALTHCHECK_MS", 60000),
 	}
+}
+
+// normalizePathPrefix turns "logs", "/logs/" or "/logs" into "/logs"; "" and
+// "/" mean no prefix.
+func normalizePathPrefix(p string) string {
+	p = strings.Trim(strings.TrimSpace(p), "/")
+	if p == "" {
+		return ""
+	}
+	return "/" + p
+}
+
+// stripPathPrefix serves h under prefix as well as at the root. A request for
+// exactly prefix, or for anything under prefix + "/", has the prefix removed
+// before h sees it; every other request (e.g. kubelet/load-balancer probes of
+// /health straight to the pod) reaches h unchanged. An empty prefix returns h.
+func stripPathPrefix(prefix string, h http.Handler) http.Handler {
+	if prefix == "" {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rest, ok := trimPathPrefix(r.URL.Path, prefix)
+		if !ok {
+			h.ServeHTTP(w, r)
+			return
+		}
+		r2 := new(http.Request)
+		*r2 = *r
+		r2.URL = new(url.URL)
+		*r2.URL = *r.URL
+		r2.URL.Path = rest
+		if r.URL.RawPath != "" {
+			if raw, ok := trimPathPrefix(r.URL.RawPath, prefix); ok {
+				r2.URL.RawPath = raw
+			} else {
+				r2.URL.RawPath = ""
+			}
+		}
+		h.ServeHTTP(w, r2)
+	})
+}
+
+// trimPathPrefix reports whether p is prefix or lies under prefix + "/", and
+// returns the remainder (always starting with "/").
+func trimPathPrefix(p, prefix string) (string, bool) {
+	if p == prefix {
+		return "/", true
+	}
+	if strings.HasPrefix(p, prefix+"/") {
+		return p[len(prefix):], true
+	}
+	return "", false
 }
 
 func env(key, def string) string {
